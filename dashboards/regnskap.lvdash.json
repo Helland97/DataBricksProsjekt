@@ -1,0 +1,447 @@
+{
+  "datasets": [
+    {
+      "name": "ar_kpi",
+      "displayName": "Kundefordringer – nøkkeltall",
+      "queryLines": [
+        "-- One row: the receivables KPIs on the latest as_of_date, plus GL account 1500 for the same month as a control.\n",
+        "with ar as (\n",
+        "  select\n",
+        "    max(as_of_date)                                        as as_of_date,\n",
+        "    sum(open_amount)                                       as total_open,\n",
+        "    sum(case when days_past_due > 0 then open_amount end)  as overdue_open,\n",
+        "    count(*)                                               as open_invoices\n",
+        "  from rpt_ar_aging\n",
+        "),\n",
+        "gl as (\n",
+        "  select period, closing_balance as gl_1500\n",
+        "  from rpt_trial_balance\n",
+        "  where account_no = 1500\n",
+        ")\n",
+        "select\n",
+        "  ar.as_of_date,\n",
+        "  ar.total_open,\n",
+        "  coalesce(ar.overdue_open, 0)                             as overdue_open,\n",
+        "  coalesce(ar.overdue_open, 0) / nullif(ar.total_open, 0)  as overdue_share,\n",
+        "  ar.open_invoices,\n",
+        "  gl.gl_1500,\n",
+        "  ar.total_open - gl.gl_1500                               as diff_vs_gl\n",
+        "from ar\n",
+        "left join gl on gl.period = date_format(ar.as_of_date, 'yyyy-MM')\n"
+      ]
+    },
+    {
+      "name": "ar_aging",
+      "displayName": "Aldersfordeling",
+      "queryLines": [
+        "-- The bucket label is prefixed with its order, so the chart sorts not_due -> 90+ without a custom sort.\n",
+        "select\n",
+        "  as_of_date,\n",
+        "  invoice_id,\n",
+        "  customer_id,\n",
+        "  case aging_bucket\n",
+        "    when 'not_due' then '0: ikke forfalt'\n",
+        "    when '1-30'    then '1: 1-30 dager'\n",
+        "    when '31-60'   then '2: 31-60 dager'\n",
+        "    when '61-90'   then '3: 61-90 dager'\n",
+        "    when '90+'     then '4: over 90 dager'\n",
+        "    else aging_bucket\n",
+        "  end as bucket,\n",
+        "  open_amount\n",
+        "from rpt_ar_aging\n"
+      ]
+    },
+    {
+      "name": "ar_by_customer",
+      "displayName": "Åpne poster per kunde",
+      "queryLines": [
+        "select customer_id, customer_name, open_invoice_count, total_open,\n",
+        "       not_due, days_1_30, days_31_60, days_61_90, days_90_plus\n",
+        "from rpt_ar_aging_by_customer\n",
+        "order by total_open desc\n",
+        "limit 10\n"
+      ]
+    },
+    {
+      "name": "trial_balance",
+      "displayName": "Saldobalanse",
+      "queryLines": [
+        "select period, account_no, account_name, account_type,\n",
+        "       opening_balance, debit, credit, net_change, closing_balance\n",
+        "from rpt_trial_balance\n"
+      ]
+    },
+    {
+      "name": "invoices",
+      "displayName": "Fakturaer",
+      "queryLines": [
+        "select invoice_id, date_trunc('WEEK', invoice_date) as invoice_week, status, amount_incl_vat\n",
+        "from fct_invoices\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "kundefordringer",
+      "displayName": "Kundefordringer",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "title_ar",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Kundefordringer\n",
+                "Åpne poster fra `gold.rpt_ar_aging`, målt på siste `as_of_date`. Beløp i NOK inkl. mva. Kilde: dbt-modellene i repoet."
+              ]
+            }
+          },
+          "position": { "x": 0, "y": 0, "width": 6, "height": 2 }
+        },
+        {
+          "widget": {
+            "name": "kpi_total_open",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ar_kpi",
+                  "fields": [{ "name": "total_open", "expression": "`total_open`" }],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": { "value": { "fieldName": "total_open", "displayName": "Åpne kundefordringer" } },
+              "frame": { "showTitle": true, "title": "Åpne kundefordringer (NOK)" }
+            }
+          },
+          "position": { "x": 0, "y": 2, "width": 2, "height": 3 }
+        },
+        {
+          "widget": {
+            "name": "kpi_overdue_share",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ar_kpi",
+                  "fields": [{ "name": "overdue_share", "expression": "`overdue_share`" }],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "overdue_share",
+                  "displayName": "Forfalt andel",
+                  "format": { "type": "number-percent", "decimalPlaces": { "type": "max", "places": 1 } }
+                }
+              },
+              "frame": { "showTitle": true, "title": "Andel forfalt" }
+            }
+          },
+          "position": { "x": 2, "y": 2, "width": 2, "height": 3 }
+        },
+        {
+          "widget": {
+            "name": "kpi_open_invoices",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ar_kpi",
+                  "fields": [{ "name": "open_invoices", "expression": "`open_invoices`" }],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": { "value": { "fieldName": "open_invoices", "displayName": "Åpne fakturaer" } },
+              "frame": { "showTitle": true, "title": "Antall åpne fakturaer" }
+            }
+          },
+          "position": { "x": 4, "y": 2, "width": 2, "height": 3 }
+        },
+        {
+          "widget": {
+            "name": "bar_buckets",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ar_aging",
+                  "fields": [
+                    { "name": "bucket", "expression": "`bucket`" },
+                    { "name": "sum(open_amount)", "expression": "SUM(`open_amount`)" }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "bucket",
+                  "scale": { "type": "categorical", "sort": { "by": "natural-order" } },
+                  "displayName": "Aldersbucket"
+                },
+                "y": {
+                  "fieldName": "sum(open_amount)",
+                  "scale": { "type": "quantitative" },
+                  "displayName": "Åpent beløp (NOK)"
+                }
+              },
+              "frame": { "showTitle": true, "title": "Åpent beløp per aldersbucket" }
+            }
+          },
+          "position": { "x": 0, "y": 5, "width": 4, "height": 7 }
+        },
+        {
+          "widget": {
+            "name": "kpi_as_of",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ar_kpi",
+                  "fields": [{ "name": "as_of_date", "expression": "`as_of_date`" }],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": { "value": { "fieldName": "as_of_date", "displayName": "Målt per" } },
+              "frame": { "showTitle": true, "title": "Målt per (as_of_date)" }
+            }
+          },
+          "position": { "x": 4, "y": 5, "width": 2, "height": 3 }
+        },
+        {
+          "widget": {
+            "name": "kpi_diff_gl",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ar_kpi",
+                  "fields": [{ "name": "diff_vs_gl", "expression": "`diff_vs_gl`" }],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": { "value": { "fieldName": "diff_vs_gl", "displayName": "Avvik mot konto 1500" } },
+              "frame": {
+                "showTitle": true,
+                "title": "Reskontro – hovedbok 1500 (skal være 0)",
+                "showDescription": true,
+                "description": "Åpne poster minus utgående saldo på konto 1500 for samme måned. Ikke 0 = tallene over kan ikke brukes."
+              }
+            }
+          },
+          "position": { "x": 4, "y": 8, "width": 2, "height": 4 }
+        },
+        {
+          "widget": {
+            "name": "table_top_customers",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ar_by_customer",
+                  "fields": [
+                    { "name": "customer_id", "expression": "`customer_id`" },
+                    { "name": "customer_name", "expression": "`customer_name`" },
+                    { "name": "open_invoice_count", "expression": "`open_invoice_count`" },
+                    { "name": "total_open", "expression": "`total_open`" },
+                    { "name": "not_due", "expression": "`not_due`" },
+                    { "name": "days_1_30", "expression": "`days_1_30`" },
+                    { "name": "days_31_60", "expression": "`days_31_60`" },
+                    { "name": "days_61_90", "expression": "`days_61_90`" },
+                    { "name": "days_90_plus", "expression": "`days_90_plus`" }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  { "fieldName": "customer_id", "displayName": "Kunde-ID" },
+                  { "fieldName": "customer_name", "displayName": "Kunde" },
+                  { "fieldName": "open_invoice_count", "displayName": "Åpne fakturaer" },
+                  { "fieldName": "total_open", "displayName": "Totalt åpent" },
+                  { "fieldName": "not_due", "displayName": "Ikke forfalt" },
+                  { "fieldName": "days_1_30", "displayName": "1–30" },
+                  { "fieldName": "days_31_60", "displayName": "31–60" },
+                  { "fieldName": "days_61_90", "displayName": "61–90" },
+                  { "fieldName": "days_90_plus", "displayName": "Over 90" }
+                ]
+              },
+              "frame": { "showTitle": true, "title": "Topp 10 kunder etter åpent beløp" }
+            }
+          },
+          "position": { "x": 0, "y": 12, "width": 6, "height": 8 }
+        }
+      ]
+    },
+    {
+      "name": "hovedbok",
+      "displayName": "Hovedbok",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "title_gl",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Hovedbok\n",
+                "Saldobalanse per periode fra `gold.rpt_trial_balance`. Debet er positiv. Velg periode i filteret."
+              ]
+            }
+          },
+          "position": { "x": 0, "y": 0, "width": 6, "height": 2 }
+        },
+        {
+          "widget": {
+            "name": "filter_period",
+            "queries": [
+              {
+                "name": "filter_period_tb",
+                "query": {
+                  "datasetName": "trial_balance",
+                  "fields": [{ "name": "period", "expression": "`period`" }],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [{ "fieldName": "period", "displayName": "Periode", "queryName": "filter_period_tb" }]
+              },
+              "frame": { "showTitle": true, "title": "Periode" }
+            }
+          },
+          "position": { "x": 0, "y": 2, "width": 2, "height": 2 }
+        },
+        {
+          "widget": {
+            "name": "kpi_tb_zero",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "trial_balance",
+                  "fields": [{ "name": "sum(closing_balance)", "expression": "SUM(`closing_balance`)" }],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": { "value": { "fieldName": "sum(closing_balance)", "displayName": "Sum utgående saldo" } },
+              "frame": {
+                "showTitle": true,
+                "title": "Sum utgående saldo (skal være 0)",
+                "showDescription": true,
+                "description": "Debet = kredit. Ikke 0 = saldobalansen under kan ikke brukes."
+              }
+            }
+          },
+          "position": { "x": 2, "y": 2, "width": 2, "height": 2 }
+        },
+        {
+          "widget": {
+            "name": "table_trial_balance",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "trial_balance",
+                  "fields": [
+                    { "name": "period", "expression": "`period`" },
+                    { "name": "account_no", "expression": "`account_no`" },
+                    { "name": "account_name", "expression": "`account_name`" },
+                    { "name": "account_type", "expression": "`account_type`" },
+                    { "name": "opening_balance", "expression": "`opening_balance`" },
+                    { "name": "debit", "expression": "`debit`" },
+                    { "name": "credit", "expression": "`credit`" },
+                    { "name": "closing_balance", "expression": "`closing_balance`" }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  { "fieldName": "period", "displayName": "Periode" },
+                  { "fieldName": "account_no", "displayName": "Konto" },
+                  { "fieldName": "account_name", "displayName": "Kontonavn" },
+                  { "fieldName": "account_type", "displayName": "Type" },
+                  { "fieldName": "opening_balance", "displayName": "Inngående saldo" },
+                  { "fieldName": "debit", "displayName": "Debet" },
+                  { "fieldName": "credit", "displayName": "Kredit" },
+                  { "fieldName": "closing_balance", "displayName": "Utgående saldo" }
+                ]
+              },
+              "frame": { "showTitle": true, "title": "Saldobalanse" }
+            }
+          },
+          "position": { "x": 0, "y": 4, "width": 6, "height": 10 }
+        },
+        {
+          "widget": {
+            "name": "bar_invoices",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "invoices",
+                  "fields": [
+                    { "name": "invoice_week", "expression": "`invoice_week`" },
+                    { "name": "status", "expression": "`status`" },
+                    { "name": "count(invoice_id)", "expression": "COUNT(`invoice_id`)" }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": { "fieldName": "invoice_week", "scale": { "type": "temporal" }, "displayName": "Uke (fakturadato)" },
+                "y": { "fieldName": "count(invoice_id)", "scale": { "type": "quantitative" }, "displayName": "Antall fakturaer" },
+                "color": { "fieldName": "status", "scale": { "type": "categorical" }, "displayName": "Status" }
+              },
+              "frame": { "showTitle": true, "title": "Fakturaer per uke etter status" }
+            }
+          },
+          "position": { "x": 0, "y": 14, "width": 6, "height": 7 }
+        }
+      ]
+    }
+  ]
+}

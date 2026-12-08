@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "dbx-genie": {
+      "type": "http",
+      "url": "${DATABRICKS_HOST}/api/2.0/mcp/genie/${GENIE_SPACE_ID}",
+      "headers": { "Authorization": "Bearer ${DBX_MCP_TOKEN}" }
+    },
+    "dbx-sql": {
+      "type": "http",
+      "url": "${DATABRICKS_HOST}/api/2.0/mcp/sql",
+      "headers": { "Authorization": "Bearer ${DBX_MCP_TOKEN}" }
+    }
+  }
+}

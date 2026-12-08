@@ -16,6 +16,8 @@ hentes herfra og kopieres ikke inn manuelt.
 | `dbt/`           | dbt core-prosjekt: silver og gold, snapshots, tester, docs               |
 | `orchestration/` | Databricks Workflows/Jobs-definisjoner (og ev. lokal Airflow som bonus)  |
 | `ci/`            | Hjelpeskript for CI. Selve GitHub Actions-workflows ligger i `.github/workflows/` |
+| `dashboards/`    | AI/BI-dashboard på gold (`.lvdash.json`), deployet med Terraform (`dashboard.tf`) |
+| `mcp/`           | Claude mot gold via Databricks MCP: token-skript, Genie-rom som kode, tilgangssjekk, spørsmålsliste |
 
 ## Tilgangsstyring: roller
 
@@ -90,6 +92,83 @@ lagrede hemmeligheter**: appen har ingen client secret og intet sertifikat. Appe
 
 CI kan kjøre `terraform plan` og `dbt build`, men **aldri `terraform apply`**. Apply gjøres lokalt av utvikleren.
 
+## Dashboard og Claude mot dataene
+
+**Dashboardet** «Regnskap – oversikt» ligger i workspace-mappen `/Regnskap`. Det er et AI/BI-dashboard på gold med
+to sider: kundefordringer og hovedbok. Begge sidene har en kontroll som skal vise 0: avviket mellom reskontro og
+konto 1500, og summen av saldobalansen. Oppsettet ligger i `dashboards/regnskap.lvdash.json` og deployes med
+`infra/02-databricks/dashboard.tf`. Endringer gjøres i UI-et, eksporteres og går via PR. Den som ser på
+dashboardet, spør med **sine egne** tilganger (`embed_credentials = false`).
+
+**Claude** spør gold gjennom Databricks' innebygde MCP-servere (Genie og Databricks SQL) som tjenestekontoen
+**`sp-mcp-reader`**. Den er definert i `infra/02-databricks/reader.tf`. Slik starter du en økt: se `mcp/README.md`.
+
+| Objekt | `sp-mcp-reader` | Hvorfor |
+|---|---|---|
+| Katalogen `lakehouse_dev` | `USE CATALOG` | For å nå et skjema. Ikke `BROWSE`: den trenger ikke vite at andre skjemaer finnes |
+| Skjemaet `gold` | `USE SCHEMA`, `SELECT` | Oppgaven. På skjemanivå, så det overlever at dbt bygger tabellene på nytt |
+| `bronze`, `silver`, `audit` | ingenting | Som analytikerrollen i steg 4 |
+| Skriving (`MODIFY`, `CREATE`, `MANAGE`), eierskap | ingenting | Bare lesing. Håndheves av Unity Catalog, ikke av MCP-verktøyet eller prompten |
+| SQL-warehouse | `CAN_USE` | Kjøre spørringer. Ikke endre eller stoppe warehouset |
+| Genie-rommet | `CAN_RUN` | Stille spørsmål. Ikke endre instruksjonene |
+| Workspace | ingen workspace-tilgang, ingen clustere | Den trenger bare SQL- og Genie-API-ene |
+
+`mcp/check_reader.py` sjekker dette som leseren selv. Resultat 2026-12-08:
+
+```text
+PASS  SELECT gold.fct_invoices                  expected allowed  rows=[['165']]
+PASS  SELECT silver.stg_erp__customers          expected denied   INSUFFICIENT_PERMISSIONS: ... USE SCHEMA on Schema 'lakehouse_dev.silver'
+PASS  SELECT bronze.customers                   expected denied   INSUFFICIENT_PERMISSIONS: ... USE SCHEMA on Schema 'lakehouse_dev.bronze'
+PASS  SELECT audit (any table)                  expected denied   PERMISSION_DENIED: ... BROWSE on Catalog 'lakehouse_dev'
+PASS  CREATE TABLE in gold                      expected denied   PERMISSION_DENIED: ... CREATE TABLE on Schema 'lakehouse_dev.gold'
+PASS  DELETE FROM gold (where false)            expected denied   PERMISSION_DENIED: ... MODIFY on Table 'lakehouse_dev.gold.rpt_trial_balance'
+PASS  Edit Genie space (no-op, all-apis token)  expected denied   HTTP 403: You need "Can Edit" permission
+PASS  Edit Genie space (no-op, MCP token)       expected denied   HTTP 403: You need "Can Edit" permission
+PASS  Change warehouse ACL (no-op)              expected denied   HTTP 403: does not have Manage permissions
+PASS  Ask Genie (Genie API)                     expected allowed  COMPLETED: SELECT `as_of_date`, SUM(`open_amount`) ...
+PASS  MCP sql tools/list                        expected allowed  HTTP 200: ['execute_sql', 'execute_sql_read_only', 'poll_sql_result']
+PASS  MCP genie tools/list                      expected allowed  HTTP 200: ['query_space_<id>', 'poll_response_<id>']
+```
+
+Merk at SQL-serverens `execute_sql` selv sier at den støtter `INSERT` og andre skrivinger. Det er derfor den er
+nektet i `mcp/.claude/settings.json`, og derfor det som virkelig stopper skriving, er at leseren mangler `MODIFY`.
+
+**Funn underveis: `/Shared` er ikke et trygt sted.** Den innebygde gruppen `users` har `CAN_MANAGE` på alt under
+`/Shared`, og alle identiteter er med i `users`, også leseren. Første versjon av Genie-rommet lå der, og
+`check_reader.py` viste at leseren kunne endre instruksjonene til rommet. Det betyr at den kunne styre hva Claude
+får servert, selv uten å kunne skrive data. Dashboardet og Genie-rommet ligger derfor i `/Regnskap`, der bare
+`admins` arver tilgang, og leseren får bare `CAN_RUN` eksplisitt.
+
+**Revisjonsspor (Query History, filtrert på `sp-mcp-reader`), 2026-12-08:** 119 spørringer, hentet med
+`/api/2.0/sql/history/queries`.
+
+| Klient (`client_application`) | Fullført | Feilet | Hva |
+|---|---:|---:|---|
+| Databricks SQL Genie Space | 46 | 0 | Claude via Genie-MCP, og Genie-API-testen |
+| Databricks SQL MCP | 40 | 3 | Claude via SQL-MCP. De 3 som feilet, er forsøkene mot silver |
+| Python-urllib | 5 | 25 | `check_reader.py`. Alle 5 `DELETE` og 5 `CREATE` feilet med `PERMISSION_DENIED` |
+
+Klientfeltet skiller Claude via Genie, Claude via SQL og skript. Men **via API-et kom teksten til alle spørringene
+som `<REDACTED>`**, også for en workspace-admin, fordi spørringene tilhører en annen identitet. Da viser
+revisjonssporet *at* leseren kjørte noe, og om det lyktes, men ikke *hva*. Hva Claude faktisk kjørte, finnes i
+Claude-transkriptene (se `mcp/questions.md`). I prod bør begge deler arkiveres, eller `system.query.history`
+brukes med riktige grants.
+
+Resultatene fra de ti spørsmålene (20 Claude-kjøringer, alle riktige) står i `mcp/questions.md`.
+
+**Risikoene, kort:**
+- **Tilganger:** Claude er en bruker og får brukerens minste privilegium. Grants håndheves av Unity Catalog på
+  serveren. Prompten, systemprompten og valget av MCP-verktøy er ikke sikkerhetskontroller. Tokenet varer i én
+  time, og secreten ligger utenfor Terraform-state og Git.
+- **Feil og hallusinerte spørringer:** Den typiske feilen er en gyldig spørring som svarer på et annet spørsmål
+  (feil kundeversjon, feil periode, feil fortegn). Gold-modeller med testet logikk, kolonnebeskrivelser i UC,
+  Genie-instruksjoner og eksempelspørringer reduserer feilen. At SQL-en vises før den kjøres, og spørsmål med kjent
+  fasit (`mcp/questions.md`), fanger den. Et tall fra Claude er et spor, ikke et tall til en rapport.
+- **Eksponering av data:** Alt en spørring returnerer, går til modellen. Gold har navn, adresser og e-post. I prod
+  ville leseren bare fått et eget skjema med views uten personopplysninger. Dataøkten har ingen vei ut: nett,
+  shell, sub-agenter og claude.ai-koblingene er nektet i `mcp/.claude/settings.json`. Det begrenser også
+  prompt-injeksjon via data.
+
 ## Kjente begrensninger
 
 | Begrensning | Årsak | Konsekvens | Planlagt løsning |
@@ -98,6 +177,10 @@ CI kan kjøre `terraform plan` og `dbt build`, men **aldri `terraform apply`**. 
 | Jobben kjører som utvikleren, ikke som en tjenestekonto | Følger av raden over | Jobben har alle utviklerens rettigheter, og Delta-historikken viser brukeren som den som skrev | `run_as` en service principal og overføre eierskapet til tabellene |
 | CI har `READ_FILES` på lakens storage credential og external location | Unity Catalog har ingen rettighet som bare gir lesetilgang til metadata for disse objektene | CI kan lese rå filer i laken. Akseptabelt fordi dataene er syntetiske | Med ekte data: flytte disse objektene til en egen Terraform-modul som CI ikke kjører `plan` på |
 | PR-bygg leser umaskert bronze | Ingen kolonnemasker uten steg 4 | Greit for syntetiske data, ikke for ekte personopplysninger | Med steg 4: CI-identiteten i en gruppe uten tilgang til personopplysninger i klartekst |
+| `sp-mcp-reader` får grants direkte, ikke via gruppe | Workspace-lokale grupper kan ikke brukes i UC-grants, og kontogrupper finnes ikke uten steg 4 | Avvik fra «grupper, ikke personer» | Medlem av `dbx_analysts` når steg 4 er på plass |
+| Claude ser personopplysninger i gold | Ingen kolonnemasker uten steg 4 | Navn, adresse og e-post kan havne i samtaler med modellen | Eget skjema med views uten personopplysninger, bare det får leseren |
+| MCP via workspace-endepunkter, ikke Unity Gateway | Gateway-ruten krever account admin | Ingen sentrale policyer, tracing eller godkjenning av destruktive kall på MCP-nivå | Unity Gateway når account admin er tilgjengelig |
+| Genie-rommet er ikke i Terraform | `databricks_genie_agent` bruker Genie Agent-API-et, som ikke finnes i dette workspacet | Rommet deployes med `mcp/deploy_genie.py`. Definisjonen er likevel i Git og går via PR | Terraform-ressurs når API-et er tilgjengelig |
 
 ## Opprydding
 
@@ -113,3 +196,7 @@ $APP = az ad app list --display-name "gh-dbxprosjekt-ci" --query "[0].appId" -o 
 az role assignment list --assignee $APP --all --query "[].id" -o tsv | ForEach-Object { az role assignment delete --ids $_ }
 az ad app delete --id $APP
 ```
+
+Steg 6: `terraform destroy` fjerner dashboardet, mappen `/Regnskap`, `sp-mcp-reader` og grantene. Genie-rommet
+er ikke i Terraform. Slett det først i UI-et (Genie → rommet → ⋮ → Delete) eller med
+`DELETE /api/2.0/genie/spaces/<id fra mcp/genie-space.id>`. Slett `mcp/.env`.

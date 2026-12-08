@@ -1,0 +1,73 @@
+{
+  "title": "Regnskap gold",
+  "description": "Spørsmål mot gold-laget i {gold}. Brukes av Claude via Databricks managed MCP (STEG6). Definert i mcp/genie-space.json, deployet med mcp/deploy_genie.py.",
+  "tables": {
+    "dim_accounts": "Kontoplan (NS 4102), SCD2. Bruk is_current = true for gjeldende versjon.",
+    "dim_customers": "Kunderegister, SCD2. Én rad per kundeversjon. Inneholder personopplysninger.",
+    "fct_gl_entries": "Hovedbok: én rad per bilagslinje. amount = debet - kredit.",
+    "fct_invoices": "Én rad per faktura, koblet til kundeversjonen som gjaldt på fakturadato.",
+    "rpt_ar_aging": "Aldersfordelte åpne poster per faktura på as_of_date. Åpent beløp hentes fra hovedboken (konto 1500).",
+    "rpt_ar_aging_by_customer": "rpt_ar_aging pivotert: én rad per kunde, én kolonne per aldersbucket.",
+    "rpt_customer_summary": "Oppsummering per kunde (gjeldende versjon): fakturert, kreditert, betalt, åpent, forfalt.",
+    "rpt_trial_balance": "Saldobalanse: periode x konto. Debet positiv. Summen av closing_balance per periode er 0."
+  },
+  "instructions": [
+    "Dette er regnskapsdata (syntetiske) for ett norsk selskap. Svar på norsk.",
+    "- Beløp er i NOK. Debet er positiv og kredit negativ i hele gold-laget.",
+    "- \"Kundefordringer\" / \"åpne poster\" = sum(open_amount) i rpt_ar_aging på siste as_of_date. Det skal stemme med utgående saldo på konto 1500 i rpt_trial_balance for samme måned.",
+    "- En periode skrives 'YYYY-MM'. \"Saldobalanse\" = rpt_trial_balance.",
+    "- Aldersbuckets: not_due, 1-30, 31-60, 61-90, 90+. \"Forfalt\" = days_past_due > 0.",
+    "- dim_customers og dim_accounts er SCD2. Bruk is_current = true, med mindre spørsmålet gjelder en dato i fortiden. Da brukes versjonen der valid_from_date <= dato < valid_to_date.",
+    "- Oppgi alltid hvilken as_of_date eller periode svaret gjelder.",
+    "- Hvis et begrep ikke finnes i dataene (for eksempel driftsresultat eller budsjett), si det og forklar hva du eventuelt antar, i stedet for å finne på en definisjon."
+  ],
+  "examples": [
+    {
+      "key": "ar_by_bucket",
+      "question": "Hvor mye har vi i åpne kundefordringer per aldersbucket?",
+      "sql": "select as_of_date, aging_bucket, count(*) as open_invoices, sum(open_amount) as open_amount\nfrom {gold}.rpt_ar_aging\nwhere as_of_date = (select max(as_of_date) from {gold}.rpt_ar_aging)\ngroup by as_of_date, aging_bucket\norder by aging_bucket"
+    },
+    {
+      "key": "top_overdue",
+      "question": "Hvilke kunder har mest forfalt?",
+      "sql": "select customer_id, customer_name, as_of_date, total_open - not_due as overdue_amount, total_open\nfrom {gold}.rpt_ar_aging_by_customer\nwhere total_open - not_due > 0\norder by overdue_amount desc\nlimit 10"
+    },
+    {
+      "key": "trial_balance_latest",
+      "question": "Vis saldobalansen for siste periode",
+      "sql": "select period, account_no, account_name, opening_balance, debit, credit, closing_balance\nfrom {gold}.rpt_trial_balance\nwhere period = (select max(period) from {gold}.rpt_trial_balance)\norder by account_no"
+    },
+    {
+      "key": "invoices_by_status",
+      "question": "Hvor mange fakturaer er det per måned og status?",
+      "sql": "select date_format(invoice_date, 'yyyy-MM') as month, status, count(*) as invoices, sum(amount_incl_vat) as amount_incl_vat\nfrom {gold}.fct_invoices\ngroup by 1, 2\norder by 1, 2"
+    },
+    {
+      "key": "terms_on_date",
+      "question": "Hvilke betalingsbetingelser hadde kunde 10002 den 1. oktober 2026?",
+      "sql": "select customer_id, version_no, payment_terms_days, valid_from_date, valid_to_date\nfrom {gold}.dim_customers\nwhere customer_id = 10002\n  and valid_from_date <= date '2026-10-01' and date '2026-10-01' < valid_to_date"
+    }
+  ],
+  "benchmarks": [
+    {
+      "key": "ar_total",
+      "question": "Hvor mye har vi i kundefordringer totalt?",
+      "sql": "select max(as_of_date) as as_of_date, sum(open_amount) as total_open from {gold}.rpt_ar_aging"
+    },
+    {
+      "key": "tb_zero",
+      "question": "Går saldobalansen i null for siste periode?",
+      "sql": "select period, sum(closing_balance) as sum_closing from {gold}.rpt_trial_balance where period = (select max(period) from {gold}.rpt_trial_balance) group by period"
+    },
+    {
+      "key": "ar_vs_gl",
+      "question": "Stemmer kundereskontroen mot konto 1500?",
+      "sql": "select (select sum(open_amount) from {gold}.rpt_ar_aging) - closing_balance as diff from {gold}.rpt_trial_balance where account_no = 1500 and period = (select max(period) from {gold}.rpt_trial_balance)"
+    },
+    {
+      "key": "credited",
+      "question": "Hvor mange fakturaer er kreditert i oktober 2026?",
+      "sql": "select count(*) as credited from {gold}.fct_invoices where status = 'credited' and invoice_date >= date '2026-10-01' and invoice_date < date '2026-11-01'"
+    }
+  ]
+}

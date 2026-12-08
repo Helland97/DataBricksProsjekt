@@ -24,9 +24,9 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "ingestion/uv.lock"
       - name: ruff check
-        run: uvx ruff@0.14.5 check ingestion
+        run: uvx ruff@0.14.5 check ingestion mcp
       - name: ruff format
-        run: uvx ruff@0.14.5 format --check ingestion
+        run: uvx ruff@0.14.5 format --check ingestion mcp
       - name: pytest
         working-directory: ingestion
         run: |

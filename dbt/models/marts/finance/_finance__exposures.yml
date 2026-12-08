@@ -15,3 +15,40 @@ exposures:
       - ref('rpt_customer_summary')
     owner:
       name: Revisjon
+
+  - name: regnskap_dashboard
+    label: Regnskap – oversikt (AI/BI)
+    type: dashboard
+    maturity: medium
+    url: https://adb-7405615433776409.9.azuredatabricks.net/dashboardsv3/01f1f2f8ccf316a28a11a9a965a20a06
+    description: >
+      AI/BI dashboard on gold: receivables (with the AR vs. GL 1500 control) and the general ledger
+      (trial balance that must net to zero). Defined in dashboards/regnskap.lvdash.json, deployed by
+      infra/02-databricks/dashboard.tf. Viewers query with their own permissions (embed_credentials = false).
+    depends_on:
+      - ref('rpt_ar_aging')
+      - ref('rpt_ar_aging_by_customer')
+      - ref('rpt_trial_balance')
+      - ref('fct_invoices')
+    owner:
+      name: Regnskap
+
+  - name: claude_genie_space
+    label: Genie-rommet «Regnskap gold» (Claude via MCP)
+    type: application
+    maturity: low
+    description: >
+      Genie space that Claude queries through the Databricks managed MCP server, as the read-only service
+      principal sp-mcp-reader. Defined in mcp/genie-space.json. A change to these models changes what Claude
+      can answer, so they're listed here.
+    depends_on:
+      - ref('dim_accounts')
+      - ref('dim_customers')
+      - ref('fct_gl_entries')
+      - ref('fct_invoices')
+      - ref('rpt_ar_aging')
+      - ref('rpt_ar_aging_by_customer')
+      - ref('rpt_customer_summary')
+      - ref('rpt_trial_balance')
+    owner:
+      name: Regnskap

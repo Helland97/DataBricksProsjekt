@@ -36,3 +36,22 @@ output "git_folder_path" {
 output "job_url" {
   value = databricks_job.daily.url
 }
+
+output "dashboard_id" {
+  value = databricks_dashboard.regnskap.id
+}
+
+output "workspace_folder" {
+  description = "Folder for the dashboard and the Genie space. Outside /Shared, so `users` gets no CAN_MANAGE."
+  value       = databricks_directory.regnskap.path
+}
+
+output "mcp_reader_application_id" {
+  description = "OAuth client id of sp-mcp-reader (not a secret). The secret is generated outside Terraform."
+  value       = databricks_service_principal.mcp_reader.application_id
+}
+
+output "mcp_reader_id" {
+  description = "SCIM id of sp-mcp-reader, used to generate its OAuth secret and to share the Genie space."
+  value       = databricks_service_principal.mcp_reader.id
+}
