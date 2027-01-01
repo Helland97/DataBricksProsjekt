@@ -2,17 +2,17 @@
 # Manual edits may be lost in future updates.
 
 provider "registry.terraform.io/databricks/databricks" {
-  version     = "1.142.0"
+  version     = "1.150.0"
   constraints = "~> 1.0"
   hashes = [
-    "h1:74CkY+NDCX8b09I+M6PTYMA9Dx9yQZKEc9Ze9Ync+Sc=",
-    "h1:T1cvyu1vyPMVndSNIufMdKaZiBK/xDhdYcv3FX1U7gE=",
-    "h1:k6kjBps+c2RGqqKiWXjFnFe9V1yHsADIVS5kCLDwa5U=",
-    "zh:3be99e03c7caa490b82c6180f5b016addda41ac451674afd29e1e1a7b39afe96",
-    "zh:64552bac3f63fe720196c09e399d0cd4fa9298b439d192d70b7649f8841f77a5",
-    "zh:75ec0e66e9a0a4fe9e4b28224dba91ba6f3c6e88f0a711e67217f0628799f130",
-    "zh:75fd18929c2b26b1044106d6eef3fa14ec9a26af682b421bae7f989d0074d9ca",
-    "zh:7d6232288c6c887e108f9a510488a05046680a8cddd114e4f68f8f726c7e9827",
-    "zh:a4fadced768fb146e73775e36495e8209f1b4e2e005cf4cbae6909f875257849",
+    "h1:EFUudVrE+jz/ug/0XDaRQb3WOEE8fzblzog7R4yq+cI=",
+    "h1:HoYj8qh74JNzHHJYSx4GNY+0GOEPxyDS4KXxRRj60MQ=",
+    "h1:aoFfJKcsjFnWnc0wEjKeL6yuCrHg22+YnTKSuAabjo4=",
+    "zh:4f8a3f60ec65ebb9b65a7b34cb4a38a8c52343e12b52f2fd1b2d89b893d0adaa",
+    "zh:5a474602f5a17fde0e9a6c38e0bb1b586a4eae4c9bf880bf118582fcc99e3072",
+    "zh:5c4e631b29afd2c8f75723bb1de0cab6a1bd0f36b8fd777fef6c21536a92d074",
+    "zh:6232ebf67cc95be5acd1d2ca118311a3169ef19381c585191645235063730324",
+    "zh:64d7518989dd20ed2119074ba1bdbd091f510ee2a5ceb5099dae163eeff896e4",
+    "zh:85b0e2e4d12add087941f81a65cfb8f323447e9001b7813a1c6a9a7714b7ace4",
   ]
 }
